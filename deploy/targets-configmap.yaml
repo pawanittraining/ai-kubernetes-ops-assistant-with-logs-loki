@@ -12,10 +12,6 @@ data:
           "prometheus_url": "http://prometheus-operated.monitoring.svc.cluster.local:9090",
           "loki_url": "http://loki.monitoring.svc.cluster.local:3100",
           "in_cluster": true
-        },
-        {
-          "name": "sample-remote-cluster",
-          "kubernetes_context": "sample-remote-context"
         }
       ]
     }
