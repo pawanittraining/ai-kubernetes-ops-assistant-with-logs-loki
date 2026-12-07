@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ai-k8s-ops-settings
+  namespace: ai-k8s-ops
+data:
+  OLLAMA_MODEL: qwen3:0.6b

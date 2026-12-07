@@ -65,7 +65,11 @@ def _from_json(path):
 
     targets = []
     names = set()
-    for entry in entries:
+    inherited_prometheus_url = None
+    inherited_loki_url = None
+    inherited_prometheus_labels = {}
+    inherited_loki_labels = {}
+    for entry_index, entry in enumerate(entries):
         if not isinstance(entry, dict):
             raise ValueError("Each item in the targets list must be an object.")
         name = entry.get("name")
@@ -87,18 +91,50 @@ def _from_json(path):
                 f"Target '{name}' cannot set both 'kubernetes_context' and 'in_cluster'."
             )
 
+        if entry_index == 0:
+            prometheus_url = _validate_url(
+                entry.get("prometheus_url"), "prometheus_url", name, required=True
+            )
+            loki_url = _validate_url(entry.get("loki_url"), "loki_url", name)
+            prometheus_labels = _validate_labels(
+                entry.get("prometheus_labels"), "prometheus_labels", name
+            )
+            loki_labels = _validate_labels(entry.get("loki_labels"), "loki_labels", name)
+            inherited_prometheus_url = prometheus_url
+            inherited_loki_url = loki_url
+            inherited_prometheus_labels = prometheus_labels
+            inherited_loki_labels = loki_labels
+        else:
+            prometheus_url = _validate_url(
+                entry.get("prometheus_url") or inherited_prometheus_url,
+                "prometheus_url",
+                name,
+                required=True,
+            )
+            loki_url = _validate_url(
+                entry.get("loki_url") or inherited_loki_url,
+                "loki_url",
+                name,
+            )
+            prometheus_labels = (
+                _validate_labels(entry["prometheus_labels"], "prometheus_labels", name)
+                if "prometheus_labels" in entry
+                else inherited_prometheus_labels
+            )
+            loki_labels = (
+                _validate_labels(entry["loki_labels"], "loki_labels", name)
+                if "loki_labels" in entry
+                else inherited_loki_labels
+            )
+
         targets.append(ObservabilityTarget(
             name=name,
-            prometheus_url=_validate_url(
-                entry.get("prometheus_url"), "prometheus_url", name, required=True
-            ),
-            loki_url=_validate_url(entry.get("loki_url"), "loki_url", name),
+            prometheus_url=prometheus_url,
+            loki_url=loki_url,
             kubernetes_context=context.strip() if context else None,
             in_cluster=in_cluster,
-            prometheus_labels=_validate_labels(
-                entry.get("prometheus_labels"), "prometheus_labels", name
-            ),
-            loki_labels=_validate_labels(entry.get("loki_labels"), "loki_labels", name),
+            prometheus_labels=prometheus_labels,
+            loki_labels=loki_labels,
         ))
     return targets
 

@@ -168,7 +168,7 @@ Before applying the example manifest:
    Ollama Deployments/Services, and model PVC:
 
    ```bash
-   kubectl apply -f deploy/kubernetes.yaml
+   kubectl apply -f deploy
    kubectl rollout status deployment/ai-k8s-ops -n ai-k8s-ops
    kubectl rollout status deployment/ollama -n ai-k8s-ops
    ```
@@ -216,22 +216,35 @@ single-target `.env` variables.
 {
   "targets": [
     {
-      "name": "dev-east",
-      "prometheus_url": "https://thanos.example.net",
-      "prometheus_labels": {"cluster": "dev-east"},
-      "loki_url": "https://loki.example.net",
-      "loki_labels": {"cluster": "dev-east"},
-      "kubernetes_context": "dev-east"
+      "name": "local-cluster",
+      "prometheus_url": "http://prometheus-operated.monitoring.svc.cluster.local:9090",
+      "loki_url": "http://loki.monitoring.svc.cluster.local:3100",
+      "in_cluster": true
     },
     {
-      "name": "prod-west",
-      "prometheus_url": "https://thanos.example.net",
-      "prometheus_labels": {"cluster": "prod-west"},
-      "loki_url": "https://loki.example.net",
-      "loki_labels": {"cluster": "prod-west"},
-      "kubernetes_context": "prod-west"
+      "name": "remote-cluster-a",
+      "kubernetes_context": "remote-cluster-a"
+    },
+    {
+      "name": "remote-cluster-b",
+      "kubernetes_context": "remote-cluster-b"
     }
   ]
+}
+```
+
+The first target defines the shared Prometheus URL, Loki URL, and any backend
+label filters. Additional targets inherit those values. Repeat a field only
+for a cluster that needs a different URL or label filter:
+
+```json
+{
+  "name": "isolated-cluster",
+  "prometheus_url": "https://prometheus.isolated.example.net",
+  "prometheus_labels": {"cluster": "isolated-cluster"},
+  "loki_url": "https://loki.isolated.example.net",
+  "loki_labels": {"cluster": "isolated-cluster"},
+  "kubernetes_context": "isolated-cluster"
 }
 ```
 
@@ -247,13 +260,22 @@ single-target `.env` variables.
 - You can use one shared Prometheus or Loki URL for all targets, as above, if
   those services are network-reachable and their labels are consistent.
 
-For remote Kubernetes contexts, store the kubeconfig as a Secret in the
-application namespace; the example Deployment mounts it read-only at
-`/etc/remote-kubeconfig/config`:
+For remote Kubernetes contexts, store the kubeconfig as a Kubernetes Secret
+in the application namespace; the example Deployment mounts it read-only at
+`/etc/remote-kubeconfig/config`. Use the included
+[`deploy/remote-kubeconfig-secret.yaml.example`](deploy/remote-kubeconfig-secret.yaml.example)
+as the starting manifest:
+
+1. Replace `REMOTE_API_SERVER`, `certificate-authority-data`, and
+   `token` in the example with credentials for the remote cluster.
+2. Keep the context name synchronized with `kubernetes_context` in the target
+   ConfigMap. The sample uses `sample-remote-context`.
+3. Apply the Secret without exposing it in shell history:
 
 ```bash
-kubectl -n ai-k8s-ops create secret generic ai-k8s-ops-kubeconfig \
-  --from-file=config=/secure/path/to/kubeconfig
+kubectl apply -f deploy/remote-kubeconfig-secret.yaml.example
+kubectl apply -f deploy/targets-configmap.yaml
+kubectl rollout restart deployment/ai-k8s-ops -n ai-k8s-ops
 ```
 
 Set each target's `kubernetes_context` to a context in that file and grant the
