@@ -168,7 +168,7 @@ Before applying the example manifest:
    Ollama Deployments/Services, and model PVC:
 
    ```bash
-   kubectl apply -f deploy
+   kubectl apply -k deploy
    kubectl rollout status deployment/ai-k8s-ops -n ai-k8s-ops
    kubectl rollout status deployment/ollama -n ai-k8s-ops
    ```

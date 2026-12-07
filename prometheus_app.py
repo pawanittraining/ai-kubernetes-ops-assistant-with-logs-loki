@@ -1,7 +1,9 @@
-import os
 import json
+import math
+import os
 import time
-from datetime import datetime
+from datetime import datetime, timezone
+
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
@@ -13,9 +15,139 @@ from ai.agent import KubernetesOpsAgent
 from target_config import load_targets
 
 load_dotenv()
-st.set_page_config(page_title="AI Kubernetes Operations Center", page_icon="🛠️", layout="wide")
-st.title("🛠️ AI Kubernetes Operations Center")
-st.caption("Conversational Kubernetes observability: metrics, pod logs, node status and Loki logs.")
+st.set_page_config(
+    page_title="Kubernetes Operations | Observability",
+    page_icon=":material/monitor_heart:",
+    layout="wide",
+)
+
+st.markdown("""
+<style>
+[data-testid="stAppViewContainer"] {
+    background:
+        radial-gradient(ellipse at 68% 0%, rgba(35, 91, 106, .14), transparent 34%),
+        #0b1220;
+}
+[data-testid="stHeader"] { background: transparent; }
+[data-testid="stMainBlockContainer"] {
+    max-width: 1600px;
+    padding: 2rem clamp(1rem, 3vw, 3rem) 4rem;
+}
+[data-testid="stSidebar"] {
+    background: #0e1726;
+    border-right: 1px solid rgba(148, 163, 184, .14);
+}
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
+    color: #a7b5c8;
+}
+[data-testid="stMetric"] {
+    min-height: 132px;
+    padding: 1.05rem 1.15rem;
+    border: 1px solid rgba(148, 163, 184, .16);
+    border-radius: 14px;
+    background: linear-gradient(145deg, rgba(24, 37, 56, .94), rgba(17, 27, 43, .94));
+    box-shadow: 0 12px 30px rgba(0, 0, 0, .12);
+}
+[data-testid="stMetricLabel"] {
+    color: #9cacc1;
+    font-size: .78rem;
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+[data-testid="stMetricValue"] {
+    color: #eff6ff;
+    font-size: clamp(1.35rem, 2.2vw, 1.9rem);
+    font-weight: 700;
+    letter-spacing: -.04em;
+}
+[data-testid="stMetricDelta"] { font-size: .75rem; }
+[data-testid="stTabs"] [role="tablist"] {
+    gap: .35rem;
+    border-bottom: 1px solid rgba(148, 163, 184, .14);
+}
+[data-testid="stTabs"] button[role="tab"] {
+    min-height: 44px;
+    padding: 0 1rem;
+    border-radius: 9px 9px 0 0;
+    color: #9cacc1;
+    font-size: .84rem;
+    font-weight: 600;
+}
+[data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
+    background: rgba(45, 212, 191, .08);
+    color: #8de6d7 !important;
+    border-bottom-color: #2dd4bf !important;
+}
+[data-testid="stTabs"] button[role="tab"][aria-selected="true"] p {
+    color: #8de6d7 !important;
+}
+[data-testid="stButton"] button[kind="primary"] {
+    border: 1px solid rgba(45, 212, 191, .38);
+    background: #0f766e;
+    color: #f0fdfa;
+}
+[data-testid="stButton"] button[kind="primary"]:hover {
+    border-color: #5eead4;
+    background: #0d9488;
+}
+[data-testid="stDataFrame"] {
+    border: 1px solid rgba(148, 163, 184, .16);
+    border-radius: 12px;
+    overflow: hidden;
+}
+[data-testid="stExpander"] {
+    border-color: rgba(148, 163, 184, .17);
+    border-radius: 10px;
+    background: rgba(17, 27, 43, .52);
+}
+[data-testid="stAlert"] { border-radius: 10px; }
+h1, h2, h3 { letter-spacing: -.035em; }
+.ops-banner {
+    position: relative;
+    overflow: hidden;
+    background:
+        radial-gradient(ellipse at 87% 14%, rgba(45, 212, 191, .19), transparent 32%),
+        linear-gradient(115deg, #111d32, #142945 63%, #123e46);
+    border: 1px solid rgba(106, 170, 190, .28);
+    border-radius: 20px;
+    color: #fff;
+    padding: clamp(1.4rem, 4vw, 2.7rem);
+    margin-bottom: 1.6rem;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, .18);
+}
+.ops-banner::after {
+    position: absolute;
+    right: 7%;
+    bottom: -100px;
+    width: 250px;
+    height: 250px;
+    border: 1px solid rgba(94, 234, 212, .14);
+    border-radius: 50%;
+    box-shadow: 0 0 0 24px rgba(94, 234, 212, .025), 0 0 0 50px rgba(94, 234, 212, .02);
+    content: "";
+    pointer-events: none;
+}
+.ops-banner h1 { color: #fff; padding: .25rem 0 .45rem; font-size: clamp(1.8rem, 4vw, 2.9rem); }
+.ops-banner p { color: #c2d2e5; margin: 0; }
+.ops-banner .ops-context {
+    color: #8de6d7;
+    font-size: .72rem;
+    font-weight: 700;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+}
+@media (max-width: 700px) {
+    [data-testid="stMainBlockContainer"] { padding: 1.4rem .8rem 3rem; }
+    .ops-banner { border-radius: 14px; }
+}
+</style>
+<section class="ops-banner" aria-label="Kubernetes Operations">
+    <p class="ops-context">Cluster observability</p>
+    <h1>Kubernetes Operations</h1>
+    <p>Monitor workload resource usage, inspect node health, and investigate logs.</p>
+</section>
+""", unsafe_allow_html=True)
 
 try:
     targets = load_targets()
@@ -23,6 +155,7 @@ except ValueError as exc:
     st.error(f"Invalid target configuration: {exc}")
     st.stop()
 
+st.sidebar.header("Workspace")
 selected_target = st.sidebar.selectbox(
     "Cluster / environment",
     targets,
@@ -118,67 +251,121 @@ except Exception as exc:
     agent_ready = False
     agent_error = str(exc)
 
+connections = [
+    ("Prometheus", "Connected" if prom_ok else "Unavailable",
+     "Workload and infrastructure metrics", None if prom_ok else prom_error),
+    ("Kubernetes", "Connected" if k8s_ok else "Unavailable",
+     "Nodes, pod logs, and events", None if k8s_ok else k8s_error),
+    ("Loki", "Connected" if loki_ok else "Unavailable" if LOKI_URL else "Not configured",
+     "Node operating-system logs", None if loki_ok else loki_error),
+]
+
 with st.sidebar:
-    st.header("Connections")
-    st.caption(f"Selected target: **{selected_target.name}**")
-    st.write(f"**Prometheus:** {'🟢 Connected' if prom_ok else '🔴 Disconnected'}")
-    st.write(f"**Kubernetes:** {'🟢 Connected' if k8s_ok else '🔴 Disconnected'}")
-    st.write(f"**Loki:** {'🟢 Connected' if loki_ok else '🟡 Not connected'}")
-    st.write(f"**Ollama model:** `{OLLAMA_MODEL}`")
-    if not prom_ok:
-        st.error(prom_error)
-    if not k8s_ok:
-        st.warning(f"Kubernetes API unavailable: {k8s_error}")
-    if not loki_ok:
-        st.info("Loki is optional. Node OS log search is disabled until Loki and a log shipper are configured.")
+    st.subheader("Data sources")
+    for name, status, _, _ in connections:
+        icon = {"Connected": "🟢", "Unavailable": "🔴", "Not configured": "⚪"}[status]
+        st.write(f"{icon} **{name}** · {status}")
     st.divider()
-    st.subheader("Try asking")
-    examples = [
-        "Show the top 5 pods by CPU usage.",
-        "Show the CPU and memory history for the last 2 hours.",
-        "Get the last 100 logs from pod nginx in namespace default.",
-        "Show previous logs for pod api in namespace production.",
-        "Show events for pod api in namespace production.",
-        "Which nodes have MemoryPressure or DiskPressure?",
-        "Search node worker-01 OS logs for 'error' in the last 60 minutes.",
-    ]
-    for i, example in enumerate(examples):
-        if st.button(example, key=f"example_{i}", use_container_width=True):
-            st.session_state[pending_prompt_key] = example
-    if st.button("Clear conversation", use_container_width=True):
-        st.session_state[messages_key] = []
-        st.session_state[pending_prompt_key] = ""
-        st.rerun()
+    st.caption("Assistant model")
+    st.code(OLLAMA_MODEL, language=None)
+    st.caption("Read-only access")
 
-if not prom_ok:
-    st.error(f"Prometheus is required for this app: {prom_error}")
-    st.stop()
-if not agent_ready:
-    st.error(f"Could not initialize the AI agent: {agent_error}")
-    st.stop()
+namespaces = None
+if prom_ok:
+    try:
+        namespaces = prom.list_namespaces()
+    except Exception:
+        pass
 
-# Dashboard KPIs
-k1, k2, k3, k4 = st.columns(4)
-try:
-    namespaces = prom.list_namespaces()
-except Exception:
-    namespaces = []
-k1.metric("Namespaces discovered", len(namespaces))
-k2.metric("Kubernetes nodes", len(nodes) if k8s_ok else "N/A")
-try:
-    topcpu = prom.top_pods_cpu(limit=1)
-    k3.metric("Highest pod CPU", f'{topcpu[0]["value"]:.3f} cores' if topcpu and topcpu[0]["value"] is not None else "N/A")
-except Exception:
-    k3.metric("Highest pod CPU", "N/A")
-try:
-    topmem = prom.top_pods_memory(limit=1)
-    k4.metric("Highest pod memory", f'{topmem[0]["value"] / (1024**2):.1f} MiB' if topmem and topmem[0]["value"] is not None else "N/A")
-except Exception:
-    k4.metric("Highest pod memory", "N/A")
-
-tab_chat, tab_logs, tab_nodes, tab_metrics, tab_help = st.tabs([
-    "💬 AI Assistant", "📜 Logs Explorer", "🖥️ Nodes", "📈 Metrics Explorer", "ℹ️ Setup"
+tab_overview, tab_metrics, tab_logs, tab_nodes, tab_chat, tab_help = st.tabs([
+    "Overview", "Metrics", "Logs", "Nodes", "AI Assistant", "Setup",
 ])
+
+
+def pod_usage(lookup, unit):
+    if prom_ok:
+        try:
+            samples = lookup(limit=1)
+            if samples and samples[0]["value"] is not None and math.isfinite(samples[0]["value"]):
+                sample = samples[0]
+                labels = sample["labels"]
+                workload = " / ".join(
+                    labels[key] for key in ("namespace", "pod") if labels.get(key)
+                )
+                value = sample["value"]
+                formatted = f"{value * 1000:,.1f} mCPU" if unit == "cpu" else (
+                    f"{value / (1024 ** 2):,.1f} MiB"
+                )
+                return formatted, workload or "Pod labels unavailable"
+        except Exception:
+            pass
+    return "—", "No sample available"
+
+
+condition_columns = {
+    "name": "Node", "ready": "Ready", "memory_pressure": "Memory pressure",
+    "disk_pressure": "Disk pressure", "pid_pressure": "PID pressure",
+    "unschedulable": "Scheduling disabled",
+}
+
+with tab_overview:
+    st.subheader("Cluster overview")
+    st.text(f"Target · {selected_target.name}")
+    if not prom_ok or not k8s_ok:
+        st.warning("Some cluster data is unavailable. Check the data source status below.",
+                   icon=":material/warning:")
+    ready_nodes = sum(node["ready"] == "True" for node in nodes)
+    cpu_value, cpu_pod = pod_usage(prom.top_pods_cpu, "cpu")
+    mem_value, mem_pod = pod_usage(prom.top_pods_memory, "memory")
+    for column, (label, value, detail) in zip(st.columns(4), [
+        ("Ready nodes", f"{ready_nodes} / {len(nodes)}" if k8s_ok else "—",
+         "Nodes reporting Ready" if k8s_ok else "Kubernetes API unavailable"),
+        ("Namespaces", len(namespaces) if namespaces is not None else "—",
+         "Discovered by Prometheus"),
+        ("Highest pod CPU", cpu_value, cpu_pod),
+        ("Highest pod memory", mem_value, mem_pod),
+    ]):
+        with column:
+            st.metric(label, value)
+            st.caption(detail)
+
+    st.subheader("Node conditions")
+    if not k8s_ok:
+        st.info("Connect to the Kubernetes API to view node conditions.")
+    elif not nodes:
+        st.info("The Kubernetes API returned no nodes.")
+    else:
+        attention = [
+            node for node in nodes
+            if node["ready"] != "True" or node["unschedulable"]
+            or any(node[key] != "False" for key in (
+                "memory_pressure", "disk_pressure", "pid_pressure"
+            ))
+        ]
+        if attention:
+            st.warning(f"{len(attention)} of {len(nodes)} nodes need review.")
+            st.dataframe(pd.DataFrame(attention).rename(columns=condition_columns),
+                         use_container_width=True, hide_index=True)
+        else:
+            st.success("All nodes are ready and schedulable. No resource pressure reported.")
+
+    st.subheader("Data source status")
+    for column, (name, status, description, error) in zip(st.columns(3), connections):
+        with column:
+            with st.container(border=True):
+                st.markdown(f"**{name}**")
+                st.write(status)
+                st.caption(description)
+                if error:
+                    with st.expander("Connection details"):
+                        st.text(error)
+
+
+def series_label(labels, fallback="Series"):
+    if not labels:
+        return fallback
+    return ", ".join(f"{key}={value}" for key, value in sorted(labels.items()))
+
 
 def render_history_chart(history):
     series = history.get("series", [])
@@ -188,23 +375,24 @@ def render_history_chart(history):
     cpu_metric = history.get("unit") == "cores"
     for item in series:
         labels = item.get("labels", {})
-        label = (labels.get("pod") or labels.get("instance") or
-                 labels.get("node") or json.dumps(labels, sort_keys=True) or "series")
-        for point in item.get("points", [])[-1:]:
+        label = series_label(labels)
+        points = item.get("points", [])
+        if points:
+            point = points[-1]
             latest_rows.append({
                 "Series": label,
-                "Timestamp": datetime.fromtimestamp(point["timestamp"]).strftime("%Y-%m-%d %H:%M:%S"),
+                "Timestamp (UTC)": datetime.fromtimestamp(point["timestamp"], timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
                 "Value": format_metric_value(point["value"], "bytes" if memory_metric else
                                              "cpu" if cpu_metric else "raw"),
             })
-        for point in item.get("points", []):
-            stamp = datetime.fromtimestamp(point["timestamp"])
+        for point in points:
+            stamp = datetime.fromtimestamp(point["timestamp"], timezone.utc)
             value = point["value"] / (1024 ** 2) if memory_metric else point["value"]
             frames.setdefault(stamp, {})[label] = value
     if frames:
         df = pd.DataFrame.from_dict(frames, orient="index").sort_index()
-        st.line_chart(df, use_container_width=True)
         unit = "MiB" if memory_metric else history.get("unit")
+        st.line_chart(df, x_label="Time (UTC)", y_label=unit, use_container_width=True)
         st.caption(f'{history.get("metric")} · {history.get("hours")} hour(s) · unit: {unit}')
         if latest_rows:
             st.caption("Latest sample for each series")
@@ -258,19 +446,18 @@ def render_metric_range(results, unit):
     latest_rows = []
     for index, item in enumerate(results):
         labels = item.get("metric", {})
-        series_name = (labels.get("pod") or labels.get("instance") or
-                       labels.get("node") or json.dumps(labels, sort_keys=True) or f"series {index + 1}")
+        series_name = series_label(labels, f"Series {index + 1}")
         values = item.get("values", [])
         if values:
             timestamp, latest_value = values[-1]
             latest_rows.append({
                 "Series": series_name,
-                "Timestamp": datetime.fromtimestamp(float(timestamp)).strftime("%Y-%m-%d %H:%M:%S"),
+                "Timestamp (UTC)": datetime.fromtimestamp(float(timestamp), timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
                 "Value": format_metric_value(latest_value, unit),
             })
         for timestamp, value in values:
             try:
-                stamp = datetime.fromtimestamp(float(timestamp))
+                stamp = datetime.fromtimestamp(float(timestamp), timezone.utc)
                 numeric_value = float(value)
             except (TypeError, ValueError, OSError):
                 continue
@@ -278,8 +465,8 @@ def render_metric_range(results, unit):
             chart_data.setdefault(stamp, {})[series_name] = chart_value
     if chart_data:
         frame = pd.DataFrame.from_dict(chart_data, orient="index").sort_index()
-        st.line_chart(frame, use_container_width=True)
         chart_unit = "MiB" if unit == "bytes" else unit
+        st.line_chart(frame, x_label="Time (UTC)", y_label=chart_unit, use_container_width=True)
         st.caption(f"Time-series values · chart unit: {chart_unit}")
         if latest_rows:
             st.caption("Latest sample for each series")
@@ -287,12 +474,43 @@ def render_metric_range(results, unit):
     else:
         st.info("No time-series samples returned for this query.")
 
-with tab_chat:
-    st.subheader("Ask your Kubernetes SRE assistant")
+def render_chat():
+    st.subheader("AI operations assistant")
     st.caption("The assistant can call Prometheus, Kubernetes and Loki read-only tools. Follow-up questions use recent chat context.")
-    chat_messages = st.session_state[messages_key]
+    if not prom_ok or not agent_ready:
+        st.warning("The assistant requires Prometheus and an initialized agent.")
+        if not agent_ready:
+            with st.expander("Agent initialization details"):
+                st.text(agent_error)
+        return
 
-    for idx, msg in enumerate(chat_messages):
+    chat_messages = st.session_state[messages_key]
+    if chat_messages and st.button("Clear conversation"):
+        chat_messages.clear()
+        st.session_state[pending_prompt_key] = ""
+        st.rerun()
+
+    if not chat_messages:
+        st.write("Start an investigation")
+        examples = [
+            ("Top pods by CPU", "Show the top 5 pods by CPU usage."),
+            ("Resource usage trend", "Show the CPU and memory history for the last 2 hours."),
+            ("Node pressure", "Which nodes have MemoryPressure or DiskPressure?"),
+        ]
+        for column, (label, example) in zip(st.columns(3), examples):
+            if column.button(label, use_container_width=True):
+                st.session_state[pending_prompt_key] = example
+        with st.expander("Log and event examples"):
+            for label, example in [
+                ("Current pod logs", "Get the last 100 logs from pod nginx in namespace default."),
+                ("Previous container logs", "Show previous logs for pod api in namespace production."),
+                ("Pod events", "Show events for pod api in namespace production."),
+                ("Node OS logs", "Search node worker-01 OS logs for 'error' in the last 60 minutes."),
+            ]:
+                if st.button(label):
+                    st.session_state[pending_prompt_key] = example
+
+    for msg in chat_messages:
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
             if msg["role"] == "assistant" and msg.get("charts"):
@@ -322,9 +540,15 @@ with tab_chat:
                 with st.expander(f'Historical chart: {history.get("metric")}', expanded=True):
                     render_history_chart(history)
         chat_messages.append({"role": "assistant", "content": answer, "charts": charts})
+        st.rerun()
+
+
+with tab_chat:
+    render_chat()
 
 with tab_logs:
-    st.subheader("Logs Explorer")
+    st.subheader("Pod logs and events")
+    st.caption("Inspect application output and Kubernetes events for a workload.")
     if not k8s_ok:
         st.warning("Kubernetes API connection is required for pod logs.")
     else:
@@ -366,8 +590,13 @@ with tab_logs:
                 if not result["entries"]:
                     st.warning("No matching logs. Check the shipper, Loki labels and selected node.")
                 else:
+                    lines = []
                     for entry in result["entries"]:
-                        st.text(f'{entry["timestamp_ns"]}  {entry["line"]}')
+                        seconds, nanos = divmod(int(entry["timestamp_ns"]), 1_000_000_000)
+                        stamp = datetime.fromtimestamp(seconds, timezone.utc)
+                        lines.append(f'{stamp:%Y-%m-%d %H:%M:%S}.{nanos:09d}Z  {entry["line"]}')
+                    st.caption(f"{len(lines)} matching entries · timestamps in UTC")
+                    st.code("\n".join(lines), language="text")
             except Exception as exc:
                 st.error(f"Loki query failed: {exc}")
 
@@ -378,16 +607,33 @@ with tab_nodes:
     elif not nodes:
         st.info("No nodes returned by the Kubernetes API.")
     else:
-        st.dataframe(pd.DataFrame(nodes), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(nodes).rename(columns=condition_columns),
+                     use_container_width=True, hide_index=True)
         selected_node = st.selectbox("Inspect node", [n["name"] for n in nodes])
         if st.button("Load node details"):
             try:
-                st.json(k8s.node_details(selected_node))
+                detail = k8s.node_details(selected_node)
+                resources = pd.DataFrame({
+                    "Capacity": detail["capacity"],
+                    "Allocatable": detail["allocatable"],
+                }).rename_axis("Resource").reset_index()
+                st.markdown("**Resources**")
+                st.dataframe(resources, use_container_width=True, hide_index=True)
+                st.markdown("**Conditions**")
+                st.dataframe(pd.DataFrame(detail["conditions"]).rename(columns={
+                    "type": "Condition", "status": "Status",
+                    "reason": "Reason", "message": "Message",
+                }), use_container_width=True, hide_index=True)
+                with st.expander("Node labels"):
+                    st.json(detail["labels"])
             except Exception as exc:
                 st.error(str(exc))
 
-with tab_metrics:
-    st.subheader("Prometheus Metrics Explorer")
+def render_metrics():
+    st.subheader("Prometheus metrics")
+    if not prom_ok:
+        st.warning("Connect to Prometheus to query metrics.")
+        return
     explore_mode = st.radio(
         "Metric source",
         ["Curated Kubernetes metrics", "All Prometheus metrics"],
@@ -407,11 +653,15 @@ with tab_metrics:
         pod_filter = None
         node_filter = None
         if selected_metric.startswith("pod_"):
-            ns_options = ["All"] + namespaces
+            ns_options = ["All"] + (namespaces or [])
             ns_choice = st.selectbox("Namespace filter", ns_options)
             ns_filter = None if ns_choice == "All" else ns_choice
             if ns_filter:
-                pod_options = ["All"] + prom.list_pods(ns_filter)
+                try:
+                    pod_options = ["All"] + prom.list_pods(ns_filter)
+                except Exception as exc:
+                    st.error(f"Could not list pods for this namespace: {exc}")
+                    return
                 pod_choice = st.selectbox("Pod filter", pod_options)
                 pod_filter = None if pod_choice == "All" else pod_choice
         else:
@@ -479,6 +729,7 @@ with tab_metrics:
                     "Percent": "percent",
                     "Seconds": "seconds",
                 }[unit]
+                hours = st.slider("History range (hours)", 1, 24, 2)
                 metric_col, history_col = st.columns(2)
                 if metric_col.button("Query current values"):
                     try:
@@ -487,7 +738,6 @@ with tab_metrics:
                     except Exception as exc:
                         st.error(f"Prometheus instant query failed: {exc}")
 
-                hours = st.slider("History range (hours)", 1, 24, 2)
                 if history_col.button("Plot time series"):
                     try:
                         end = int(time.time())
@@ -504,6 +754,9 @@ with tab_metrics:
                         st.error(f"Prometheus range query failed: {exc}")
         else:
             st.info("No metric names were returned by Prometheus.")
+
+with tab_metrics:
+    render_metrics()
 
 with tab_help:
     st.markdown("""
